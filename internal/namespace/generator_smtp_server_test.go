@@ -41,10 +41,15 @@ func TestGenerateServerEmail(t *testing.T) {
 			assert.Equal(t, tc.auth, envGet(app.Environments, "SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH"))
 			if tc.email == nil {
 				assert.NotNil(t, findGeneratedApp(resp, appdef.AppMailpit))
+				assert.Contains(t, app.DependsOn, appdef.AppMailpit)
+				gateway := findGeneratedApp(resp, appdef.AppGateway)
+				require.NotNil(t, gateway)
+				assert.NotContains(t, gateway.DependsOn, appdef.AppMailpit)
 				assert.False(t, app.Environments.Has("SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH"))
 				return
 			}
 			assert.Nil(t, findGeneratedApp(resp, appdef.AppMailpit))
+			assert.NotContains(t, app.DependsOn, appdef.AppMailpit)
 			assert.Equal(t, tc.email.Host, envGet(app.Environments, "SPRING_MAIL_HOST"))
 			assert.Equal(t, tc.email.From, envGet(app.Environments, "ECOS_NOTIFICATIONS_EMAIL_FROM_DEFAULT"))
 			assert.Equal(t, tc.email.Username, envGet(app.Environments, "SPRING_MAIL_USERNAME"))
