@@ -47,7 +47,9 @@ func generateProxy(ctx *NsGenContext) {
 		app.AddEnv("ENABLE_OIDC_FULL_ACCESS", "true")
 		app.AddEnv("CLIENT_ID", "ecos-proxy-app")
 		app.AddEnv("EIS_SCHEME", "http")
-		app.AddEnv("EIS_ID", KKHost+":8080")
+		// Mobile and MCP discover Keycloak via /eis.json. Only EIS_TARGET
+		// and the mounted Lua handler use the container address.
+		app.AddEnv("EIS_ID", externalIDPAddress(ctx.ProxyBaseURL()))
 		app.AddEnv("REALM_ID", "ecos-app")
 		app.AddEnv("EIS_LOCATION", "auth")
 		app.AddEnv("REDIRECT_LOGOUT_URI", ctx.ProxyBaseURL())
@@ -86,10 +88,7 @@ func generateProxy(ctx *NsGenContext) {
 				Exec: []string{"sh", "-c", "cp /tmp/lua_oidc_full_access.lua /etc/nginx/includes/lua_oidc_full_access.lua"},
 			},
 			appdef.AppInitAction{
-				Exec: []string{"sh", "-c",
-					"sed -i -e '/location \\/ecos-idp\\/auth\\/ {/a\\\n" +
-						"    rewrite ^/ecos-idp/auth/(.*)\\$ /\\$1 break;\n' " +
-						"-e 's|http://keycloak:8080/auth/|http://keycloak:8080/|g' /etc/nginx/conf.d/default.conf"},
+				Exec: []string{"sh", "-c", keycloakProxyConfig(ctx.ProxyScheme(), publicProxyPort(ctx.Config.Proxy))},
 			},
 		)
 		hasInitActions = true
@@ -205,4 +204,44 @@ func publicBindPrefix(p ProxyProps) string {
 		return "*:"
 	}
 	return ""
+}
+
+// Clients append /auth/realms/<realm> to the scheme-less eisId.
+func externalIDPAddress(proxyBaseURL string) string {
+	_, host, _ := strings.Cut(proxyBaseURL, "://")
+	return host + "/ecos-idp"
+}
+
+// Keycloak uses dynamic backchannel URLs for the proxy's internal discovery.
+// For external discovery the forwarded origin must match --hostname, otherwise
+// token_endpoint loses the public port and /ecos-idp/auth prefix. Only change
+// the Keycloak location. Never interpolate a user-supplied host into the shell.
+func keycloakProxyConfig(scheme string, port int) string {
+	// Keycloak 26.4 still advertises backchannel URLs at /realms/ even
+	// when the forwarded origin matches. Fix only the discovery document,
+	// leaving already-prefixed URLs (newer Keycloak) and Lua discovery alone.
+	origin := scheme + "://$host"
+	if port != schemeDefaultPort(scheme == "https") {
+		origin += ":" + strconv.Itoa(port)
+	}
+	block := fmt.Sprintf(`    # BEGIN launcher-keycloak
+    rewrite ^/ecos-idp/auth/(.*)$ /$1 break;
+    location = /ecos-idp/auth/realms/ecos-app/.well-known/openid-configuration {
+        proxy_pass http://keycloak:8080/realms/ecos-app/.well-known/openid-configuration;
+        sub_filter_types application/json;
+        sub_filter_once off;
+        sub_filter "%[1]s/realms/ecos-app/" "%[1]s/ecos-idp/auth/realms/ecos-app/";
+    }
+    # END launcher-keycloak`, origin)
+
+	// Replace our block on a repeated init. A duplicate exact location
+	// prevents nginx from reloading. Escape the newlines for sed's append.
+	return fmt.Sprintf(`sed -i -e '/# BEGIN launcher-keycloak/,/# END launcher-keycloak/d' \
+-e '/location \/ecos-idp\/auth\/ {/a\
+%s
+' -e 's|http://keycloak:8080/auth/|http://keycloak:8080/|g' \
+-e '/location \/ecos-idp\/auth\/ {/,/^[[:space:]]*}/ {
+    s|proxy_set_header[[:space:]]*X-Forwarded-Port[[:space:]]*[^;]*;|proxy_set_header X-Forwarded-Port %d;|
+    s|proxy_set_header[[:space:]]*X-Forwarded-Proto[[:space:]]*[^;]*;|proxy_set_header X-Forwarded-Proto %s;|
+}' /etc/nginx/conf.d/default.conf`, strings.ReplaceAll(block, "\n", "\\\n"), port, scheme)
 }

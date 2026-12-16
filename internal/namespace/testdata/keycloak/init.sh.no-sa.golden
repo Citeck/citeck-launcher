@@ -212,19 +212,26 @@ $KCADM update "clients/$CID" -r ecos-app -s "secret=${OIDC_SECRET}"
 # Both are inert on a Keycloak older than 26.6.2 (one more aud entry, an
 # attribute nothing reads). Not fatal: the browser login never introspects.
 AUD_MAPPER=ecos-proxy-app-audience
-if MAPPERS=$($KCADM get "clients/$CID/protocol-mappers/models" -r ecos-app --fields name --format csv --noquotes 2>/dev/null); then
-  if ! printf '%s\n' "$MAPPERS" | grep -Fxq "$AUD_MAPPER"; then
-    echo "Adding the ecos-proxy-app audience mapper..."
-    $KCADM create "clients/$CID/protocol-mappers/models" -r ecos-app \
-        -s name="$AUD_MAPPER" -s protocol=openid-connect -s protocolMapper=oidc-audience-mapper \
-        -s 'config."included.client.audience"=ecos-proxy-app' \
-        -s 'config."access.token.claim"=true' -s 'config."introspection.token.claim"=true' \
-        -s 'config."id.token.claim"=false' \
-      || echo "WARN: could not add the ecos-proxy-app audience mapper; Keycloak 26.6.2+ will refuse its tokens at the proxy" >&2
+# ensure_proxy_audience <client uuid> <clientId>: give the client's tokens the
+# ecos-proxy-app audience, only while the mapper is absent. Shared by
+# ecos-proxy-app and every other client whose tokens the proxy introspects.
+ensure_proxy_audience() {
+  local MAPPERS
+  if MAPPERS=$($KCADM get "clients/$1/protocol-mappers/models" -r ecos-app --fields name --format csv --noquotes 2>/dev/null); then
+    if ! printf '%s\n' "$MAPPERS" | grep -Fxq "$AUD_MAPPER"; then
+      echo "Adding the ecos-proxy-app audience mapper to $2..."
+      $KCADM create "clients/$1/protocol-mappers/models" -r ecos-app \
+          -s name="$AUD_MAPPER" -s protocol=openid-connect -s protocolMapper=oidc-audience-mapper \
+          -s 'config."included.client.audience"=ecos-proxy-app' \
+          -s 'config."access.token.claim"=true' -s 'config."introspection.token.claim"=true' \
+          -s 'config."id.token.claim"=false' \
+        || echo "WARN: could not add the ecos-proxy-app audience mapper to $2; Keycloak 26.6.2+ will refuse its tokens at the proxy" >&2
+    fi
+  else
+    echo "WARN: could not list the $2 protocol mappers" >&2
   fi
-else
-  echo "WARN: could not list the ecos-proxy-app protocol mappers" >&2
-fi
+}
+ensure_proxy_audience "$CID" ecos-proxy-app
 # The FULL representation, not `--fields attributes`: kcadm's field filter
 # answers that one with an empty map (measured on 26.4.5), which would read
 # as "absent" on every start and overwrite an operator's `false`.
@@ -237,6 +244,41 @@ if CLIENT_REP=$($KCADM get "clients/$CID" -r ecos-app 2>/dev/null); then
 else
   echo "WARN: could not read the ecos-proxy-app client" >&2
 fi
+
+# Existing realms skip --import-realm. Provision the same public PKCE clients
+# as the shipped realm, keeping operator settings (including disabled clients).
+# A failed lookup isn't evidence of absence. Neither client gates web login.
+ensure_public_client() {
+  local client_id="$1" name="$2" redirect="$3" rows id listed
+  if ! rows=$($KCADM get clients -r ecos-app -q clientId="$client_id" --fields id,clientId --format csv --noquotes); then
+    echo "WARN: could not look up $client_id" >&2
+    return 0
+  fi
+  # The query may also return names with the same prefix.
+  while IFS=, read -r id listed; do
+    if [ "$listed" = "$client_id" ] && [ -n "$id" ]; then
+      ensure_proxy_audience "$id" "$client_id"
+      return 0
+    fi
+  done <<< "$rows"
+
+  echo "Creating the $client_id OIDC client..."
+  if ! id=$($KCADM create clients -r ecos-app -i \
+      -s clientId="$client_id" -s name="$name" -s enabled=true \
+      -s protocol=openid-connect -s publicClient=true \
+      -s standardFlowEnabled=true -s implicitFlowEnabled=false \
+      -s directAccessGrantsEnabled=false -s serviceAccountsEnabled=false \
+      -s "redirectUris=[\"$redirect\"]" \
+      -s 'attributes."pkce.code.challenge.method"=S256' \
+      -s 'attributes."post.logout.redirect.uris"=+') || [ -z "$id" ]; then
+    echo "WARN: could not create $client_id" >&2
+    return 0
+  fi
+  ensure_proxy_audience "$id" "$client_id"
+}
+ensure_public_client mobile_app_client "Citeck mobile app" "ecos-app:/callback"
+# Keycloak matches any ephemeral port on this loopback URI, with an exact path.
+ensure_public_client citeck-ai-agent "Citeck Claude Tools" "http://127.0.0.1/callback"
 
 # Apply admin password to BOTH realms. Both failures are fatal:
 #   - ecos-app: without this, the user-facing platform login is still

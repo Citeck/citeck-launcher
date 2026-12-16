@@ -71,6 +71,17 @@ case "$*" in
   "get clients/cid-1/protocol-mappers/models "*) printf '%s' "$FAKE_MAPPERS" ;;
   "create clients/cid-1/protocol-mappers/models "*) ;;
   "get clients/cid-1 -r ecos-app") printf '%s\n' "$FAKE_CLIENT" ;;
+  "get clients -r ecos-app -q clientId=mobile_app_client "*)
+    [ "$FAKE_MOBILE_FAILURE" = "get" ] && exit 1
+    printf '%s\n' "$FAKE_MOBILE" ;;
+  "get clients -r ecos-app -q clientId=citeck-ai-agent "*) printf '%s\n' "$FAKE_AGENT" ;;
+  "create clients -r ecos-app -i -s clientId=mobile_app_client "*)
+    [ "$FAKE_MOBILE_FAILURE" = "create" ] && exit 1
+    echo "cid-2" ;;
+  "create clients -r ecos-app -i -s clientId=citeck-ai-agent "*) echo "cid-3" ;;
+  "get clients/cid-2/protocol-mappers/models "*) printf '%s' "$FAKE_MOBILE_MAPPERS" ;;
+  "get clients/cid-3/protocol-mappers/models "*) printf '%s' "$FAKE_AGENT_MAPPERS" ;;
+  "create clients/cid-"[23]"/protocol-mappers/models "*) ;;
   *) echo "$*" >> "$FAKE_UNEXPECTED"; exit 3 ;;
 esac
 `
@@ -96,6 +107,10 @@ type kcadmWorld struct {
 	realmFail bool
 	mappers   string // `--fields name --format csv --noquotes`: one name per line
 	client    string // the full client representation
+	// Public client listings are id,clientId CSV rows, empty when absent.
+	mobile, agent               string
+	mobileMappers, agentMappers string
+	mobileFailure               string // get or create
 }
 
 // runInitScript renders the real init script, points it at the fake kcadm and
@@ -130,7 +145,9 @@ func runInitScript(t *testing.T, w kcadmWorld) (calls []string, stderr string) {
 	cmd := exec.Command("bash", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"FAKE_LOG="+logPath, "FAKE_UNEXPECTED="+unexpectedPath, "FAKE_REALM_FAIL="+realmFail,
-		"FAKE_REALM="+w.realm, "FAKE_MAPPERS="+w.mappers, "FAKE_CLIENT="+w.client)
+		"FAKE_REALM="+w.realm, "FAKE_MAPPERS="+w.mappers, "FAKE_CLIENT="+w.client,
+		"FAKE_MOBILE="+w.mobile, "FAKE_MOBILE_MAPPERS="+w.mobileMappers,
+		"FAKE_AGENT="+w.agent, "FAKE_AGENT_MAPPERS="+w.agentMappers, "FAKE_MOBILE_FAILURE="+w.mobileFailure)
 	var errBuf strings.Builder
 	cmd.Stderr = &errBuf
 	require.NoError(t, cmd.Run(), "the init script failed: %s", errBuf.String())

@@ -327,6 +327,16 @@ func isLocalHost(host string) bool {
 	return host == "" || host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
+// publicProxyPort is the port clients see. An external TLS terminator
+// can forward HTTPS on 443 to a proxy listening on plain HTTP on 80.
+func publicProxyPort(p ProxyProps) int {
+	port := EffectiveProxyPort(p)
+	if !isLocalHost(p.Host) && !p.TLS.Enabled && port == 80 {
+		return 443
+	}
+	return port
+}
+
 // BuildProxyBaseURL builds a proxy base URL from proxy config.
 // For non-local hosts (not localhost/127.0.0.1), always uses https scheme
 // even when TLS is disabled locally — the server is assumed to be behind
@@ -344,17 +354,8 @@ func BuildProxyBaseURL(p ProxyProps) string {
 		scheme = "https"
 	}
 
-	port := EffectiveProxyPort(p)
-
-	defaultPort := 80
-	if scheme == "https" {
-		defaultPort = 443
-	}
-	// For external hosts without local TLS, port 80 is the local listen port
-	// but clients connect via reverse proxy on 443 — omit port from URL.
-	if !isLocal && !p.TLS.Enabled && port == 80 {
-		return fmt.Sprintf("%s://%s", scheme, host)
-	}
+	port := publicProxyPort(p)
+	defaultPort := schemeDefaultPort(scheme == "https")
 	if port == 0 || port == defaultPort {
 		return fmt.Sprintf("%s://%s", scheme, host)
 	}
