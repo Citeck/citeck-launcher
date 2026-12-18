@@ -171,6 +171,10 @@ func generateWebapp(name string, ctx *NsGenContext) {
 	if name == appdef.AppEmodel && ctx.Applications[appdef.AppKeycloak] != nil {
 		app.AddDependsOn(appdef.AppKeycloak)
 	}
+	// Notifications sends mail at startup. Mailpit is generated only without external SMTP.
+	if name == appdef.AppNotifications && ctx.Applications[appdef.AppMailpit] != nil {
+		app.AddDependsOn(appdef.AppMailpit)
+	}
 
 	applyConfiguredDependsOn(name, app, ctx)
 
