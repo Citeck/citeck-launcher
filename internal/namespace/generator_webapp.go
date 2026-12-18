@@ -154,28 +154,7 @@ func generateWebapp(name string, ctx *NsGenContext) {
 	app.AddEnv("SPRING_CONFIG_IMPORT", "")
 	app.AddEnv("ECOS_WEBAPP_WEB_AUTHENTICATORS_JWT_SECRET", ctx.Secrets.JWT)
 	app.AddPort(fmt.Sprintf("%d:%d", port, port))
-	app.AddDependsOn(ZKHost)
-	app.AddDependsOn(RMQHost)
-	// Webapps do NOT declare a dependsOn keycloak by default (matching the original
-	// Kotlin 1.x design): they reach keycloak for OIDC at runtime (with retries),
-	// not at container-start, so it is not a startup-ordering dependency, and a
-	// blanket dep would make every webapp carry a phantom dependency on an app that
-	// is absent in BASIC mode. Their dependsOn is [ZK, RMQ] in every auth mode, so
-	// the hash stays stable across KEYCLOAK ↔ BASIC.
-	//
-	// Exception — emodel runs keycloak admin operations (user/role sync via the
-	// citeck SA), so it genuinely integrates with keycloak. Declare the dep, but
-	// only when keycloak is generated (auth mode KEYCLOAK). In BASIC mode it is
-	// omitted — matching the "declare a dep only when the target is present"
-	// convention and letting the prune pass stay simple.
-	if name == appdef.AppEmodel && ctx.Applications[appdef.AppKeycloak] != nil {
-		app.AddDependsOn(appdef.AppKeycloak)
-	}
-	// Notifications sends mail at startup. Mailpit is generated only without external SMTP.
-	if name == appdef.AppNotifications && ctx.Applications[appdef.AppMailpit] != nil {
-		app.AddDependsOn(appdef.AppMailpit)
-	}
-
+	addWebappDefaultDependsOn(name, app, ctx)
 	applyConfiguredDependsOn(name, app, ctx)
 
 	if javaOpts != "" {
@@ -435,6 +414,33 @@ func webappDependsOn(name string, ctx *NsGenContext) []string {
 		dependsOn = wp.DependsOn
 	}
 	return dependsOn
+}
+
+// addWebappDefaultDependsOn wires built-in startup dependencies for a webapp.
+// Extracted from generateWebapp to keep its cyclomatic complexity under the
+// linter threshold (same rationale as addWebappInfraEnv).
+func addWebappDefaultDependsOn(name string, app *AppBuilder, ctx *NsGenContext) {
+	app.AddDependsOn(ZKHost)
+	app.AddDependsOn(RMQHost)
+	// Webapps do NOT declare a dependsOn keycloak by default (matching the original
+	// Kotlin 1.x design): they reach keycloak for OIDC at runtime (with retries),
+	// not at container-start, so it is not a startup-ordering dependency, and a
+	// blanket dep would make every webapp carry a phantom dependency on an app that
+	// is absent in BASIC mode. Their dependsOn is [ZK, RMQ] in every auth mode, so
+	// the hash stays stable across KEYCLOAK ↔ BASIC.
+	//
+	// Exception — emodel runs keycloak admin operations (user/role sync via the
+	// citeck SA), so it genuinely integrates with keycloak. Declare the dep, but
+	// only when keycloak is generated (auth mode KEYCLOAK). In BASIC mode it is
+	// omitted — matching the "declare a dep only when the target is present"
+	// convention and letting the prune pass stay simple.
+	if name == appdef.AppEmodel && ctx.Applications[appdef.AppKeycloak] != nil {
+		app.AddDependsOn(appdef.AppKeycloak)
+	}
+	// Notifications sends mail at startup. Mailpit is generated only without external SMTP.
+	if name == appdef.AppNotifications && ctx.Applications[appdef.AppMailpit] != nil {
+		app.AddDependsOn(appdef.AppMailpit)
+	}
 }
 
 // applyConfiguredDependsOn adds the configured dependencies from
