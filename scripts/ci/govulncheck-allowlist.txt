@@ -7,6 +7,17 @@
 # as the underlying dependency is fixed/replaced (the script prints a warning
 # for stale entries that no longer show up in the scan).
 #
-# (No entries. The previous GO-2026-4883 / GO-2026-4887 docker/docker v28
-# advisories were dropped once the client migrated to github.com/moby/moby —
-# those OSV IDs no longer appear in the scan.)
+# (The previous GO-2026-4883 / GO-2026-4887 docker/docker v28 advisories were
+# dropped once the client migrated to github.com/moby/moby.)
+#
+# github.com/go-jose/go-jose/v3@v3.0.5 (transitive only via github.com/ory/fosite@v0.49.0,
+# the latest fosite release; go-jose/v3 has no fixed version).
+# Triage (2026-12-18): unexploitable in citeck-launcher. internal/launchermcp uses
+# compose.NewOAuth2HMACStrategy (opaque HMAC tokens only — no JWT/JWK/JWE), adaptOAuth
+# strips all non-allowlisted parameters (including JAR `request`/`request_uri`) before
+# fosite.NewAuthorizeRequest is called, clients never register JWKs, and the MCP server
+# is disabled by default and binds strictly to loopback (127.0.0.1).
+# Remove once ory/fosite migrates off go-jose/v3 or is replaced.
+GO-2026-6810
+GO-2026-6812
+GO-2026-6813

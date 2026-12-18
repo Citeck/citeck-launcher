@@ -7,12 +7,12 @@ a Mac; a Darwin cross-lint run does not execute them.
 
 ## Go toolchain and analysis tools
 
-`go.mod` requires **Go 1.27.4** and is the source of truth for every CI/release
+`go.mod` requires **Go 1.27.5** and is the source of truth for every CI/release
 `actions/setup-go` step. To use exactly that version locally (including after a
 previous shell exported an older `GOTOOLCHAIN`):
 
 ```sh
-export GOTOOLCHAIN=go1.27.4
+export GOTOOLCHAIN=go1.27.5
 go version
 make tools
 make check
@@ -70,6 +70,7 @@ pnpm overrides also keep these development dependency paths on patched versions:
 | @babel/helper-compilation-targets | browserslist | 4.28.7 |
 | browserslist | baseline-browser-mapping | 2.11.0 |
 | eslint-plugin-react-hooks | zod | 4.6.6 |
+| eslint | cross-spawn | 7.1.1 |
 
 These overrides stay within the parents' declared compatible ranges. When
 updating a parent, check whether its dependency range makes an override
